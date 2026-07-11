@@ -121,23 +121,25 @@ public sealed class GuidedBrushingController : MonoBehaviour
             return;
 
         UpdateBrushTipSpeed();
+        UpdatePoseMeasurementForZone(IsCompleted ? zones.Count - 1 : activeZoneIndex);
 
         if (IsCompleted)
             return;
 
         Zone activeZone = zones[activeZoneIndex];
-        Vector3 expectedTipPosition = activeZone.TargetPose.TransformPoint(brushTipLocalPosition);
-        Quaternion expectedTipRotation = activeZone.TargetPose.rotation * brushTipLocalRotation;
-        CurrentDistanceMeters = Vector3.Distance(measuredBrushTip.position, expectedTipPosition);
-        CurrentAngleDegrees = Quaternion.Angle(measuredBrushTip.rotation, expectedTipRotation);
         bool correct = CurrentDistanceMeters <= distanceThreshold
             && CurrentAngleDegrees <= angleThreshold;
 
         if (!correct)
         {
             correctHoldTime = 0f;
-            loggedGoodAngle = false;
-            RefreshZoneVisuals();
+
+            if (loggedGoodAngle)
+            {
+                loggedGoodAngle = false;
+                SetZoneColor(activeZone, Color.yellow);
+            }
+
             return;
         }
 
@@ -145,10 +147,10 @@ public sealed class GuidedBrushingController : MonoBehaviour
         {
             Debug.Log("Good angle");
             loggedGoodAngle = true;
+            SetZoneColor(activeZone, Color.green);
         }
 
         correctHoldTime += Time.deltaTime;
-        SetZoneColor(activeZone, Color.green);
 
         if (correctHoldTime < holdDuration)
             return;
@@ -169,6 +171,15 @@ public sealed class GuidedBrushingController : MonoBehaviour
 
         previousBrushTipPosition = currentPosition;
         hasPreviousBrushTipPosition = true;
+    }
+
+    void UpdatePoseMeasurementForZone(int zoneIndex)
+    {
+        Transform targetPose = zones[zoneIndex].TargetPose;
+        Vector3 expectedTipPosition = targetPose.TransformPoint(brushTipLocalPosition);
+        Quaternion expectedTipRotation = targetPose.rotation * brushTipLocalRotation;
+        CurrentDistanceMeters = Vector3.Distance(measuredBrushTip.position, expectedTipPosition);
+        CurrentAngleDegrees = Quaternion.Angle(measuredBrushTip.rotation, expectedTipRotation);
     }
 
     void ResetSpeedMeasurement()
@@ -201,6 +212,7 @@ public sealed class GuidedBrushingController : MonoBehaviour
     void BeginCurrentZone()
     {
         zoneStarted = true;
+        UpdatePoseMeasurementForZone(activeZoneIndex);
         ZoneStarted?.Invoke(activeZoneIndex);
     }
 
