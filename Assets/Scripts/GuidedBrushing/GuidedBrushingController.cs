@@ -8,6 +8,7 @@ public sealed class GuidedBrushingController : MonoBehaviour
     static readonly Color InactiveColor = new Color(0.45f, 0.65f, 1f);
 
     [SerializeField] Transform toothbrush;
+    [SerializeField] Transform brushTip;
     [SerializeField] float distanceThreshold = 0.12f;
     [SerializeField] float angleThreshold = 30f;
     [SerializeField] float holdDuration = 0.75f;
@@ -19,6 +20,11 @@ public sealed class GuidedBrushingController : MonoBehaviour
     bool loggedGoodAngle;
     bool isInitialized;
     bool zoneStarted;
+    Transform measuredBrushTip;
+    Vector3 brushTipLocalPosition;
+    Quaternion brushTipLocalRotation;
+    Vector3 previousBrushTipPosition;
+    bool hasPreviousBrushTipPosition;
 
     public event Action<int> ZoneStarted;
     public event Action<int> ZoneCompleted;
@@ -32,6 +38,15 @@ public sealed class GuidedBrushingController : MonoBehaviour
             ? 0f
             : (activeZoneIndex + Mathf.Clamp01(correctHoldTime / holdDuration)) / ZoneCount;
     public bool IsCompleted { get; private set; }
+    public Transform BrushTip => measuredBrushTip;
+    public float CurrentDistanceMeters { get; private set; }
+    public float CurrentAngleDegrees { get; private set; }
+    public float CurrentBrushTipSpeedMetersPerSecond { get; private set; }
+
+    void OnEnable()
+    {
+        ResetSpeedMeasurement();
+    }
 
     void Awake()
     {
@@ -55,6 +70,16 @@ public sealed class GuidedBrushingController : MonoBehaviour
             Debug.LogError("Guided Brushing System requires a toothbrush reference.", this);
             return false;
         }
+
+        measuredBrushTip = brushTip;
+        if (measuredBrushTip == null)
+        {
+            measuredBrushTip = toothbrush;
+            Debug.LogWarning("Guided Brushing System has no BrushTip reference; using the toothbrush root.", this);
+        }
+
+        brushTipLocalPosition = toothbrush.InverseTransformPoint(measuredBrushTip.position);
+        brushTipLocalRotation = Quaternion.Inverse(toothbrush.rotation) * measuredBrushTip.rotation;
 
         foreach (Transform child in transform)
         {
@@ -92,13 +117,21 @@ public sealed class GuidedBrushingController : MonoBehaviour
 
     void Update()
     {
-        if (!isInitialized || IsCompleted)
+        if (!isInitialized)
+            return;
+
+        UpdateBrushTipSpeed();
+
+        if (IsCompleted)
             return;
 
         Zone activeZone = zones[activeZoneIndex];
-        float distance = Vector3.Distance(toothbrush.position, activeZone.TargetPose.position);
-        float angle = Quaternion.Angle(toothbrush.rotation, activeZone.TargetPose.rotation);
-        bool correct = distance <= distanceThreshold && angle <= angleThreshold;
+        Vector3 expectedTipPosition = activeZone.TargetPose.TransformPoint(brushTipLocalPosition);
+        Quaternion expectedTipRotation = activeZone.TargetPose.rotation * brushTipLocalRotation;
+        CurrentDistanceMeters = Vector3.Distance(measuredBrushTip.position, expectedTipPosition);
+        CurrentAngleDegrees = Quaternion.Angle(measuredBrushTip.rotation, expectedTipRotation);
+        bool correct = CurrentDistanceMeters <= distanceThreshold
+            && CurrentAngleDegrees <= angleThreshold;
 
         if (!correct)
         {
@@ -121,6 +154,27 @@ public sealed class GuidedBrushingController : MonoBehaviour
             return;
 
         CompleteCurrentZone();
+    }
+
+    void UpdateBrushTipSpeed()
+    {
+        Vector3 currentPosition = measuredBrushTip.position;
+        float deltaTime = Time.deltaTime;
+
+        if (hasPreviousBrushTipPosition && deltaTime > Mathf.Epsilon)
+            CurrentBrushTipSpeedMetersPerSecond = Vector3.Distance(
+                currentPosition, previousBrushTipPosition) / deltaTime;
+        else
+            CurrentBrushTipSpeedMetersPerSecond = 0f;
+
+        previousBrushTipPosition = currentPosition;
+        hasPreviousBrushTipPosition = true;
+    }
+
+    void ResetSpeedMeasurement()
+    {
+        CurrentBrushTipSpeedMetersPerSecond = 0f;
+        hasPreviousBrushTipPosition = false;
     }
 
     void CompleteCurrentZone()
@@ -160,6 +214,7 @@ public sealed class GuidedBrushingController : MonoBehaviour
         loggedGoodAngle = false;
         IsCompleted = false;
         zoneStarted = false;
+        ResetSpeedMeasurement();
         RefreshZoneVisuals();
         BeginCurrentZone();
     }
